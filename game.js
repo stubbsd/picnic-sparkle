@@ -1,4 +1,4 @@
-/* Picnic Sparkle — an original, gentle swipe-to-slice fruit game. Plain JS + Canvas, no dependencies. */
+/* Picnic Ninja — an original, gentle swipe-to-slice fruit game. Plain JS + Canvas, no dependencies. */
 (() => {
 'use strict';
 

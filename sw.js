@@ -1,5 +1,5 @@
-/* Picnic Sparkle service worker: cache everything for offline play. */
-const CACHE = 'picnic-sparkle-v1';
+/* Picnic Ninja service worker: cache everything for offline play. */
+const CACHE = 'picnic-ninja-v2';
 const ASSETS = [
   './',
   'index.html',

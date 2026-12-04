@@ -1,4 +1,4 @@
-"""Render the original Picnic Sparkle app icon (smiling apple + rainbow sparkle swoosh)."""
+"""Render the original Picnic Ninja app icon (smiling apple + rainbow sparkle swoosh)."""
 from PIL import Image, ImageDraw, ImageFilter
 import math
 

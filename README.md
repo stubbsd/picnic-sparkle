@@ -1,4 +1,4 @@
-# Picnic Sparkle
+# Picnic Ninja
 
 A gentle, original swipe-and-slice fruit game for little ones (made for Molly, age 5).
 
