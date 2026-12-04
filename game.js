@@ -27,8 +27,8 @@ const MISS_FROM_ROUND = 6;     // missed fruit are free before this round
 const TRAIL_LIFE = 0.22;       // seconds a trail point lives
 const MAX_PARTICLES = 500;
 const MUSIC_LEVEL = 0.2;       // quieter than SFX (SFX bus gain is 0.7)
-const SLICE_GAP = 0.09;        // rate-limit for the sword shing
-const SLICE_VOICES = 2;        // cap overlapping shings
+const SLICE_GAP = 0.09;        // rate-limit for the swish
+const SLICE_VOICES = 2;        // cap overlapping swishes
 const SLICE_VOICE_WIN = 0.22;
 const MUSIC_BPM = 92;
 const MUSIC_BAR = 4 * 60 / MUSIC_BPM;
@@ -89,15 +89,27 @@ function hissTo(ac, noise, dest, type, f0, f1, q, t, a, d, peak) {
   s.start(t, off); s.stop(t + a + d + 0.05);
 }
 
-/* Gentle samurai-sword 'shing': a filtered-noise swoosh plus a bright metallic ring
-   of inharmonic partials with a soft attack and a fast decay. Peaks stay low. */
+/* Gentle fruit-slice 'swish': soft, airy filtered noise only (no tones, no metallic ring).
+   A warm bandpass sweeps lightly up then back down over ~220 ms, with a soft attack and
+   release and a low gain. A gentle lowpass keeps it warm rather than hissy. */
 function playSlice(ac, noise, dest, t) {
-  const k = 0.97 + Math.random() * 0.06;
-  hissTo(ac, noise, dest, 'bandpass', 5200 * k, 1200 * k, 1.25, t, 0.01, 0.11, 0.15);
-  hissTo(ac, noise, dest, 'highpass', 7200 * k, 2600 * k, 0.55, t, 0.008, 0.07, 0.05);
-  const parts = [[1480, 0.05], [2230, 0.032], [3125, 0.022], [4510, 0.014], [5860, 0.009], [7040, 0.005]];
-  for (const [f, p] of parts) toneTo(ac, dest, 'sine', f * k, f * k * 0.985, t, 0.012, 0.28, p);
-  toneTo(ac, dest, 'sine', 620 * k, 580 * k, t, 0.01, 0.12, 0.018);
+  const k = 0.96 + Math.random() * 0.08;       // slight natural variation between swishes
+  const dur = 0.21 + Math.random() * 0.03;     // ~210-240 ms (within 150-250 ms)
+  const src = ac.createBufferSource(); src.buffer = noise;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.75;
+  bp.frequency.setValueAtTime(560 * k, t);
+  bp.frequency.exponentialRampToValueAtTime(1450 * k, t + dur * 0.45);
+  bp.frequency.exponentialRampToValueAtTime(700 * k, t + dur);
+  const warm = ac.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 2400; warm.Q.value = 0.5;
+  // raised-cosine-like envelope drawn with short linear segments: soft attack, gentle swell, soft release
+  const g = ac.createGain();
+  const peak = 0.15;
+  const shape = [[0, 0], [0.12, 0.18], [0.26, 0.62], [0.4, 1], [0.55, 0.86], [0.72, 0.5], [0.86, 0.18], [1, 0]];
+  g.gain.setValueAtTime(0, t);
+  for (let i = 1; i < shape.length; i++) g.gain.linearRampToValueAtTime(peak * shape[i][1], t + dur * shape[i][0]);
+  src.connect(bp); bp.connect(warm); warm.connect(g); g.connect(dest);
+  const off = Math.random() * 0.4;
+  src.start(t, off); src.stop(t + dur + 0.05);
 }
 
 function RateGate(gap, maxVoices, win) {
