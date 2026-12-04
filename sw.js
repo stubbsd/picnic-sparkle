@@ -1,5 +1,5 @@
 /* Picnic Ninja service worker: cache everything for offline play. */
-const CACHE = 'picnic-ninja-v5-bomb-swish';
+const CACHE = 'picnic-ninja-v6-pop';
 const ASSETS = [
   './',
   'index.html',

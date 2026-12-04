@@ -30,7 +30,7 @@ const MUSIC_LEVEL = 0.2;       // quieter than SFX (SFX bus gain is 0.7)
 const SLICE_GAP = 0.09;        // rate-limit for the swish
 const SLICE_VOICES = 2;        // cap overlapping swishes
 const SLICE_VOICE_WIN = 0.22;
-const MUSIC_BPM = 92;
+const MUSIC_BPM = 126;
 const MUSIC_BAR = 4 * 60 / MUSIC_BPM;
 
 // ---------------------------------------------------------------- canvas
@@ -65,9 +65,11 @@ function sfxBus(ac, dest, level) {
 }
 function musBus(ac, dest) {
   const out = ac.createGain(); out.gain.value = 0;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200; lp.Q.value = 0.55;
   const comp = ac.createDynamicsCompressor();
-  comp.threshold.value = -20; comp.knee.value = 10; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.2;
-  out.connect(comp); comp.connect(dest);
+  // Gentle glue only — a heavy ratio would apply a large makeup boost and spike transients.
+  comp.threshold.value = -14; comp.knee.value = 16; comp.ratio.value = 1.6; comp.attack.value = 0.02; comp.release.value = 0.2;
+  out.connect(lp); lp.connect(comp); comp.connect(dest);
   return out;
 }
 function envGain(g, t, a, peak, d) {
@@ -122,59 +124,153 @@ function RateGate(gap, maxVoices, win) {
   };
 }
 
-function pluckTo(ac, dest, t, freq, dur, peak) {
-  const o1 = ac.createOscillator(); o1.type = 'sine'; o1.frequency.setValueAtTime(freq, t); o1.frequency.exponentialRampToValueAtTime(freq * 0.99, t + dur);
-  const o2 = ac.createOscillator(); o2.type = 'triangle'; o2.frequency.setValueAtTime(freq * 2, t);
-  const g = ac.createGain(); envGain(g, t, 0.01, peak, dur);
-  const g2 = ac.createGain(); g2.gain.value = 0.16;
-  o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(dest);
-  o1.start(t); o1.stop(t + dur + 0.05); o2.start(t); o2.stop(t + dur + 0.05);
+function musicNoise(ac) {
+  if (musicNoise.ac !== ac) { musicNoise.buf = makeNoise(ac); musicNoise.ac = ac; }
+  return musicNoise.buf;
 }
-function fluteTo(ac, dest, t, freq, dur, peak) {
+function kickTo(ac, dest, t, peak) {
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(132, t);
+  o.frequency.exponentialRampToValueAtTime(52, t + 0.14);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+  o.connect(g); g.connect(dest);
+  o.start(t); o.stop(t + 0.28);
+}
+function snapTo(ac, noise, dest, t, peak) {
+  const s = ac.createBufferSource(); s.buffer = noise;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1750; bp.Q.value = 1.15;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3400; lp.Q.value = 0.5;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  const g2 = ac.createGain();
+  g2.gain.setValueAtTime(0, t + 0.012);
+  g2.gain.linearRampToValueAtTime(peak * 0.5, t + 0.02);
+  g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+  s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(dest); lp.connect(g2); g2.connect(dest);
+  s.start(t, Math.random() * 0.3); s.stop(t + 0.15);
+}
+function tickTo(ac, noise, dest, t, peak) {
+  const s = ac.createBufferSource(); s.buffer = noise;
+  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3200;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5400;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+  s.connect(hp); hp.connect(lp); lp.connect(g); g.connect(dest);
+  s.start(t, Math.random() * 0.3); s.stop(t + 0.07);
+}
+function bassTo(ac, dest, t, freq, dur, peak) {
+  const o1 = ac.createOscillator(); o1.type = 'triangle'; o1.frequency.setValueAtTime(freq, t);
+  const o2 = ac.createOscillator(); o2.type = 'sine'; o2.frequency.setValueAtTime(freq, t);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.8;
+  lp.frequency.setValueAtTime(820, t);
+  lp.frequency.exponentialRampToValueAtTime(380, t + Math.max(0.05, dur * 0.75));
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.02);
+  g.gain.setValueAtTime(peak * 0.85, t + dur * 0.45);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(dest);
+  o1.start(t); o1.stop(t + dur + 0.04); o2.start(t); o2.stop(t + dur + 0.04);
+}
+function stabTo(ac, dest, t, freqs, dur, peak) {
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600; lp.Q.value = 0.5;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  for (const f of freqs) {
+    const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f, t);
+    o.connect(lp); o.start(t); o.stop(t + dur + 0.04);
+  }
+  lp.connect(g); g.connect(dest);
+}
+function leadTo(ac, dest, t, freq, dur, peak) {
   const o = ac.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(freq, t);
-  const o2 = ac.createOscillator(); o2.type = 'sine'; o2.frequency.setValueAtTime(freq * 2.003, t);
+  const o2 = ac.createOscillator(); o2.type = 'triangle'; o2.frequency.setValueAtTime(freq * 2.003, t);
+  const g2 = ac.createGain(); g2.gain.value = 0.13;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600; lp.Q.value = 0.5;
   const g = ac.createGain();
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + 0.06);
-  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * 0.65), t + dur * 0.55);
+  g.gain.linearRampToValueAtTime(peak, t + 0.018);
+  g.gain.setValueAtTime(Math.max(0.0002, peak * 0.8), t + dur * 0.55);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  const g2 = ac.createGain(); g2.gain.value = 0.18;
-  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(dest);
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(dest);
   o.start(t); o.stop(t + dur + 0.05); o2.start(t); o2.stop(t + dur + 0.05);
+}
+function pluckLeadTo(ac, dest, t, freq, dur, peak) {
+  const o = ac.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(freq * 0.99, t + dur);
+  const o2 = ac.createOscillator(); o2.type = 'triangle'; o2.frequency.setValueAtTime(freq * 2, t);
+  const g2 = ac.createGain(); g2.gain.value = 0.12;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3000;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(dest);
+  o.start(t); o.stop(t + dur + 0.04); o2.start(t); o2.stop(t + dur + 0.04);
 }
 function padTo(ac, dest, t, freq, dur, peak) {
   const o = ac.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(freq, t);
   const g = ac.createGain();
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(peak, t + 0.2);
-  g.gain.setValueAtTime(peak, t + dur - 0.15);
+  g.gain.linearRampToValueAtTime(peak, t + 0.08);
+  g.gain.setValueAtTime(peak, t + dur - 0.1);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g); g.connect(dest);
   o.start(t); o.stop(t + dur + 0.05);
 }
 
-/* Cheerful, gentle picnic tune with a light Japanese yo-scale (major pentatonic) feel. */
+/* Poppy, bouncy picnic tune: 126 BPM, major-pentatonic hook with call-and-response,
+   a soft kick/snap groove, a bouncing bass, and light chord stabs. Kept gentle for a
+   five-year-old — no lyrics, no harsh highs, no sharp transients. */
 function playMusicBar(ac, dest, t0, bar) {
-  const b = ((bar % 8) + 8) % 8, beat = MUSIC_BAR / 4;
-  padTo(ac, dest, t0, midi(55), MUSIC_BAR, 0.028);
-  padTo(ac, dest, t0, midi(62), MUSIC_BAR, 0.016);
-  const bass = [[43, 50], [45, 52], [43, 50], [47, 43], [43, 50], [52, 47], [45, 50], [43, 43]][b];
-  pluckTo(ac, dest, t0, midi(bass[0]), beat * 2.05, 0.065);
-  pluckTo(ac, dest, t0 + beat * 2, midi(bass[1]), beat * 2.05, 0.055);
-  const ost = [[67, 74, 67, 76], [69, 76, 71, 74], [67, 74, 71, 76], [64, 67, 62, 67], [67, 74, 67, 79], [69, 71, 74, 76], [71, 74, 67, 64], [67, 62, 64, 67]][b];
-  ost.forEach((n, i) => pluckTo(ac, dest, t0 + i * beat, midi(n), beat * 0.85, 0.04));
-  const mel = [
-    [[79, 1], [76, 1], [74, 1], [71, 1]],
-    [[76, 1], [74, 1], [71, 2]],
-    [[79, 0.5], [81, 0.5], [79, 1], [76, 1], [74, 1]],
-    [[71, 1], [74, 1], [67, 2]],
-    [[79, 1], [83, 1], [81, 1], [79, 1]],
-    [[76, 1], [74, 0.5], [76, 0.5], [79, 2]],
-    [[81, 1], [79, 1], [76, 1], [74, 1]],
-    [[71, 1], [67, 1], [74, 1], [67, 1]]
+  const b = ((bar % 8) + 8) % 8, beat = MUSIC_BAR / 4, eighth = beat / 2, six = beat / 4;
+  const noise = musicNoise(ac);
+  const root = [48, 43, 45, 41, 48, 43, 41, 48][b];
+  const fifth = root + 7, oct = root + 12;
+  const chord = [[60, 64, 67], [59, 62, 67], [57, 60, 64], [53, 57, 60], [60, 64, 67], [59, 62, 67], [53, 57, 60], [60, 64, 67]][b];
+  padTo(ac, dest, t0, midi(root + 12), MUSIC_BAR, 0.012);
+  padTo(ac, dest, t0, midi(fifth + 12), MUSIC_BAR, 0.008);
+  kickTo(ac, dest, t0, 0.15);
+  kickTo(ac, dest, t0 + beat * 2, 0.13);
+  if (b % 2) kickTo(ac, dest, t0 + beat * 3.5, 0.09);
+  snapTo(ac, noise, dest, t0 + beat, 0.055);
+  snapTo(ac, noise, dest, t0 + beat * 3, 0.055);
+  for (let i = 0; i < 8; i++) tickTo(ac, noise, dest, t0 + i * eighth, i % 2 ? 0.026 : 0.015);
+  const bass = [root, 0, 0, root, fifth, 0, root, oct];
+  if (b === 3 || b === 7) bass[5] = fifth;
+  bass.forEach((n, i) => { if (!n) return; const long = i === 0; bassTo(ac, dest, t0 + i * eighth, midi(n), eighth * (long ? 0.88 : 0.62), long ? 0.11 : 0.09); });
+  stabTo(ac, dest, t0 + eighth, chord.map(midi), eighth * 0.85, 0.05);
+  stabTo(ac, dest, t0 + beat * 2 + eighth, chord.map(midi), eighth * 0.85, 0.045);
+  if (b === 3 || b === 7) {
+    const arp = [chord[0], chord[1], chord[2], chord[0] + 12];
+    arp.forEach((n, i) => pluckLeadTo(ac, dest, t0 + beat * 2 + i * six * 2, midi(n), eighth * 0.9, 0.04));
+  }
+  const hook = [
+    [76, 79, 81, 79, 76, 0, 74, 72],
+    [79, 81, 84, 81, 79, 76, 74, 0],
+    [76, 79, 81, 79, 76, 0, 74, 72],
+    [74, 76, 79, 76, 74, 72, 67, 0],
+    [76, 79, 81, 84, 81, 79, 76, 0],
+    [74, 76, 79, 81, 79, 76, 74, 0],
+    [76, 0, 79, 81, 84, 81, 79, 76],
+    [79, 76, 74, 72, 74, 76, 79, 72]
   ][b];
-  let pos = 0;
-  for (const [n, dur] of mel) { fluteTo(ac, dest, t0 + pos * beat, midi(n), dur * beat * 0.95, 0.06); pos += dur; }
+  const resp = b % 2 === 1;
+  hook.forEach((n, i) => {
+    if (!n) return;
+    const dur = eighth * (hook[i + 1] === 0 ? 1.55 : 0.92);
+    if (resp) pluckLeadTo(ac, dest, t0 + i * eighth, midi(n), dur, 0.08);
+    else leadTo(ac, dest, t0 + i * eighth, midi(n), dur, 0.10);
+  });
 }
 
 const Snd = {
@@ -229,7 +325,7 @@ const Snd = {
     const now = this.ac.currentTime;
     if (this.musNext < now) this.musNext = now + 0.02;
     let guard = 0;
-    while (this.musNext < now + 1.4 && guard++ < 8) {
+    while (this.musNext < now + 2.4 && guard++ < 8) {
       playMusicBar(this.ac, this.musGain, this.musNext, this.musBar++);
       this.musNext += MUSIC_BAR;
     }
